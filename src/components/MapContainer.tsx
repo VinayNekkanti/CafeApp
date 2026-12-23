@@ -116,6 +116,20 @@ const SLIDE_SIZE = CARD_WIDTH + CARD_SPACING * 2;
  * reads and flips the theme directly rather than taking props, since it's
  * the one control for a genuinely global setting.
  */
+// The carousel FlatList clips its children, so it needs this much room above
+// the cards for the PartnerTag that straddles their top edge.
+const PARTNER_TAG_HEADROOM = 10;
+
+/** Rewards-partner pill that sits on the carousel card's top edge, top-right.
+ *  Colors are the card's own, reversed, so it reads in either theme. */
+function PartnerTag({ bg, fg }: { bg: string; fg: string }) {
+  return (
+    <View style={[styles.partnerTag, { backgroundColor: bg, borderColor: fg }]} accessibilityLabel="Rewards partner">
+      <Text style={[styles.partnerTagText, { color: fg }]}>Partner</Text>
+    </View>
+  );
+}
+
 function MarkerIconToggle() {
   const { mode, colors: C, toggleMode } = useAppTheme();
   const Icon = mode === 'coffee' ? Leaf : Coffee;
@@ -679,7 +693,8 @@ export const MapContainer: React.FC<MapContainerProps> = ({
             {cafes.map((item, index) => {
               const distance = calculateDistance(userLat, userLon, item.latitude, item.longitude);
               const openStatus = getOpenStatus(hours[item.id] || []);
-              const crowdLevel = crowdLevelNumber(item.current_crowd_level);
+              const hasCrowdReports = item.student_crowd_level != null;
+              const crowdLevel = crowdLevelNumber(item.student_crowd_level);
 
               return (
                 <Pressable
@@ -725,9 +740,9 @@ export const MapContainer: React.FC<MapContainerProps> = ({
                     {item.address}
                   </Text>
                   <View style={styles.webRow}>
-                    <CrowdMeter level={crowdLevel} size={6} />
+                    <CrowdMeter level={hasCrowdReports ? crowdLevel : 0} size={6} />
                     <Text style={[styles.webSubText, { color: themeColors.textMuted }]}>
-                      {crowdLevel}/10 · {crowdLabel(crowdLevel)} · {openStatus.isOpen ? 'Open' : 'Closed'}
+                      {hasCrowdReports ? `${crowdLevel}/10 · ${crowdLabel(crowdLevel)} · ` : 'No reports yet · '}{openStatus.isOpen ? 'Open' : 'Closed'}
                     </Text>
                   </View>
                 </Pressable>
@@ -787,11 +802,13 @@ export const MapContainer: React.FC<MapContainerProps> = ({
             scrollEventThrottle={16}
             contentContainerStyle={{
               paddingHorizontal: (width - CARD_WIDTH) / 2 - CARD_SPACING,
+              paddingTop: PARTNER_TAG_HEADROOM,
             }}
             renderItem={({ item, index }) => {
               const distance = calculateDistance(userLat, userLon, item.latitude, item.longitude);
               const openStatus = getOpenStatus(hours[item.id] || []);
-              const crowdLevel = crowdLevelNumber(item.current_crowd_level);
+              const hasCrowdReports = item.student_crowd_level != null;
+              const crowdLevel = crowdLevelNumber(item.student_crowd_level);
 
               return (
                 <Pressable
@@ -805,6 +822,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
                     pressed && { opacity: 0.95 },
                   ]}
                 >
+                  {item.is_partner && <PartnerTag bg={cardFg} fg={cardBg} />}
                   <View style={styles.cardHeader}>
                     <Text style={[styles.cardTitle, { color: cardFg }]} numberOfLines={1}>
                       {item.name}
@@ -840,9 +858,9 @@ export const MapContainer: React.FC<MapContainerProps> = ({
                   </Text>
                   <View style={styles.cardFooter}>
                     <View style={styles.crowdRow}>
-                      <CrowdMeter level={crowdLevel} size={6} color={cardFg} trackColor={cardFg + '55'} />
+                      <CrowdMeter level={hasCrowdReports ? crowdLevel : 0} size={6} color={cardFg} trackColor={cardFg + '55'} />
                       <Text style={[styles.badgeText, { color: cardFg }]}>
-                        {crowdLevel}/10 · {crowdLabel(crowdLevel)}
+                        {hasCrowdReports ? `${crowdLevel}/10 · ${crowdLabel(crowdLevel)}` : 'No reports yet'}
                       </Text>
                     </View>
                     <Text style={[styles.openStatus, { color: cardFg }]}>
@@ -947,11 +965,13 @@ export const MapContainer: React.FC<MapContainerProps> = ({
           scrollEventThrottle={16}
           contentContainerStyle={{
             paddingHorizontal: Platform.OS === 'android' ? CARD_SPACING : (width - CARD_WIDTH) / 2 - CARD_SPACING,
+            paddingTop: PARTNER_TAG_HEADROOM,
           }}
           renderItem={({ item, index }) => {
             const distance = calculateDistance(userLat, userLon, item.latitude, item.longitude);
             const openStatus = getOpenStatus(hours[item.id] || []);
-            const crowdLevel = crowdLevelNumber(item.current_crowd_level);
+            const hasCrowdReports = item.student_crowd_level != null;
+            const crowdLevel = crowdLevelNumber(item.student_crowd_level);
 
             return (
               <Pressable
@@ -965,6 +985,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
                   pressed && { opacity: 0.95 },
                 ]}
               >
+                {item.is_partner && <PartnerTag bg={cardFg} fg={cardBg} />}
                 <View style={styles.cardHeader}>
                   <Text style={[styles.cardTitle, { color: cardFg }]} numberOfLines={1}>
                     {item.name}
@@ -1004,9 +1025,9 @@ export const MapContainer: React.FC<MapContainerProps> = ({
                 </Text>
                 <View style={styles.cardFooter}>
                   <View style={styles.crowdRow}>
-                    <CrowdMeter level={crowdLevel} size={6} color={cardFg} trackColor={cardFg + '55'} />
+                    <CrowdMeter level={hasCrowdReports ? crowdLevel : 0} size={6} color={cardFg} trackColor={cardFg + '55'} />
                     <Text style={[styles.badgeText, { color: cardFg }]}>
-                      {crowdLevel}/10 · {crowdLabel(crowdLevel)}
+                      {hasCrowdReports ? `${crowdLevel}/10 · ${crowdLabel(crowdLevel)}` : 'No reports yet'}
                     </Text>
                   </View>
                   <Text style={[styles.openStatus, { color: cardFg }]}>
@@ -1045,6 +1066,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: THEME.spacing.md,
     ...THEME.shadow.sm,
+  },
+  partnerTag: {
+    // Straddles the card's top border; the carousel's vertical padding leaves room above.
+    position: 'absolute',
+    top: -9,
+    right: THEME.spacing.md,
+    zIndex: 1,
+    borderWidth: 1,
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+  },
+  partnerTagText: {
+    ...THEME.type.kicker,
+    fontSize: 9.5,
+    lineHeight: 13,
   },
   cardHeader: {
     flexDirection: 'row',

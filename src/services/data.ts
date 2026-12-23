@@ -1,4 +1,4 @@
-import { Cafe, CafeHours, CafeImage, StudyEnvironmentRating, CafeReview, CafeEmployee } from '../types';
+import { Cafe, CafeHours, CafeImage, StudyEnvironmentRating, CafeReview, CafeEmployee, RewardProgram } from '../types';
 import { supabase } from './supabase';
 
 /**
@@ -19,6 +19,31 @@ export function getCafeImageUrl(storagePath: string): string {
   const { data } = supabase.storage.from('cafe-images').getPublicUrl(cleanPath);
   const publicUrl = data?.publicUrl || '';
   return publicUrl;
+}
+
+/**
+ * Uploads a local image (from the camera or photo library) as the given
+ * user's profile avatar, overwriting any previous one at the same path, and
+ * returns a cache-busted public URL to store on the profile.
+ */
+export async function uploadAvatar(userId: string, localUri: string, mimeType?: string): Promise<string> {
+  const response = await fetch(localUri);
+  const arrayBuffer = await response.arrayBuffer();
+  const contentType = mimeType || 'image/jpeg';
+  const ext = contentType.includes('png') ? 'png' : 'jpg';
+  const path = `${userId}/avatar.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('avatars')
+    .upload(path, arrayBuffer, { contentType, upsert: true });
+
+  if (uploadError) {
+    console.error('Supabase uploadAvatar failed:', uploadError.message);
+    throw new Error(uploadError.message);
+  }
+
+  const { data } = supabase.storage.from('avatars').getPublicUrl(path);
+  return `${data.publicUrl}?t=${Date.now()}`;
 }
 
 /**
@@ -98,6 +123,22 @@ export async function getCafes(): Promise<Cafe[]> {
     }
   } catch (imgErr) {
     console.warn('Could not resolve cafe storage images (falling back to default URLs/placeholders):', imgErr);
+  }
+
+  // Users only see student-reported crowd levels; employee-reported
+  // current_crowd_level stays on the object for the employee dashboard.
+  const { data: studentCrowd, error: studentCrowdError } = await supabase
+    .from('v_student_crowd_status')
+    .select('cafe_id, student_crowd_level, student_crowd_updated_at');
+  if (studentCrowdError) {
+    console.warn('Could not fetch student crowd levels:', studentCrowdError.message);
+  } else {
+    const byCafe = new Map((studentCrowd || []).map((s) => [s.cafe_id, s]));
+    cafes.forEach((cafe) => {
+      const s = byCafe.get(cafe.id);
+      cafe.student_crowd_level = s?.student_crowd_level ?? null;
+      cafe.student_crowd_updated_at = s?.student_crowd_updated_at ?? null;
+    });
   }
 
   const gridCafe = cafes.find(c => c.name.toLowerCase().includes('grid'));
@@ -395,6 +436,35 @@ export async function getStudentCrowdStatus(cafeId: string): Promise<{ crowd_lev
     crowd_level: data.student_crowd_level,
     updated_at: data.student_crowd_updated_at,
   };
+}
+
+/** The café's active rewards program, or null if it has none. */
+export async function getRewardProgram(cafeId: string): Promise<RewardProgram | null> {
+  const { data, error } = await supabase
+    .from('cafe_reward_programs')
+    .select('id, cafe_id, title, description, required_visits, reset_period')
+    .eq('cafe_id', cafeId)
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (error) {
+    console.warn(`Error fetching reward program for cafe ${cafeId}:`, error.message);
+    return null;
+  }
+  return data;
+}
+
+/**
+ * How many verified visits (student crowd reports) the signed-in user has made
+ * at this café in the current America/Los_Angeles calendar month.
+ */
+export async function getMyRewardVisitCount(cafeId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('my_reward_visit_count', { p_cafe_id: cafeId });
+  if (error) {
+    console.warn(`Error fetching reward visit count for cafe ${cafeId}:`, error.message);
+    return 0;
+  }
+  return data ?? 0;
 }
 
 /**

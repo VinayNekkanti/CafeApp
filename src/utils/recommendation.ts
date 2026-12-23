@@ -2,6 +2,20 @@ import { Cafe, CafeHours, CrowdLevel, RecommendationResult, StructuredPreference
 import { calculateDistance } from './distance';
 import { getOpenStatus } from './hours';
 
+const CROWD_STRING_RANK: Record<string, number> = { Low: 2, Moderate: 5, Busy: 8, Full: 10 };
+
+/**
+ * Maps a café's crowd level onto a 1-10 "less crowded first" scale for sort_by: 'crowd'.
+ * student_crowd_level is a number (1-10) in production; the Low/Moderate/Busy/Full strings
+ * are only a legacy shape, and unreported crowd is treated as neutral rather than assumed empty.
+ */
+function crowdSortRank(level: CrowdLevel | null | undefined): number {
+  if (typeof level === 'number') return level;
+  const parsed = parseInt(String(level ?? ''), 10);
+  if (!isNaN(parsed)) return parsed;
+  return CROWD_STRING_RANK[level as string] ?? 5;
+}
+
 const DEFAULT_WEIGHTS = {
   distance: 0.25,
   crowdLevel: 0.20,
@@ -57,9 +71,8 @@ export function rankCafes(
       return a.distanceMiles - b.distanceMiles;
     }
     if (prefs?.sort_by === 'crowd') {
-      const crowdRank: Record<string, number> = { Low: 1, Moderate: 2, Busy: 3, Full: 4 };
-      const rankA = crowdRank[a.cafe.current_crowd_level || 'Low'] || 1;
-      const rankB = crowdRank[b.cafe.current_crowd_level || 'Low'] || 1;
+      const rankA = crowdSortRank(a.cafe.student_crowd_level);
+      const rankB = crowdSortRank(b.cafe.student_crowd_level);
       if (rankA !== rankB) return rankA - rankB;
     }
     if (prefs?.sort_by === 'quietness') {
@@ -180,7 +193,7 @@ function calculateCafeScore(
   }
 
   // B. Crowd Level (Max 100 points)
-  const crowd = cafe.current_crowd_level;
+  const crowd = cafe.student_crowd_level as CrowdLevel | null | undefined;
   let crowdScore = 50; // default neutral
 
   const parsedCrowdNum = typeof crowd === 'number' ? crowd : parseInt(String(crowd), 10);

@@ -78,10 +78,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const parsed = Linking.parse(url);
       const queryParams = parsed.queryParams || {};
 
-      if (queryParams.access_token && queryParams.refresh_token) {
+      const hashIndex = url.indexOf('#');
+      const hashParams = hashIndex >= 0 ? new URLSearchParams(url.slice(hashIndex + 1)) : null;
+      const access_token = (queryParams.access_token as string) || hashParams?.get('access_token') || undefined;
+      const refresh_token = (queryParams.refresh_token as string) || hashParams?.get('refresh_token') || undefined;
+
+      if (access_token && refresh_token) {
         const { data, error } = await supabase.auth.setSession({
-          access_token: queryParams.access_token as string,
-          refresh_token: queryParams.refresh_token as string,
+          access_token,
+          refresh_token,
         });
         if (error) throw error;
         if (data?.session?.user) {
@@ -163,13 +168,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           skipBrowserRedirect: true,
         },
       });
+      console.log('[GoogleAuth] redirectUrl:', redirectUrl, 'authUrl:', data?.url, 'error:', error);
       if (error) throw error;
 
       if (data?.url) {
         const res = await WebBrowser.openAuthSessionAsync(data.url, redirectUrl);
+        console.log('[GoogleAuth] openAuthSessionAsync result:', JSON.stringify(res));
         if (res.type === 'success' && res.url) {
           await handleAuthUrl(res.url);
+        } else {
+          console.warn('[GoogleAuth] Auth session did not succeed:', res.type);
         }
+      } else {
+        console.warn('[GoogleAuth] No authUrl returned from signInWithOAuth');
       }
     }
   };

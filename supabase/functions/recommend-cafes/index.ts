@@ -36,6 +36,23 @@ serve(async (req) => {
 
     if (cafesError) throw cafesError;
 
+    // Users only see student-reported crowd levels (latest report per café),
+    // merged onto each café the same way the app's getCafes() does.
+    const { data: studentCrowd, error: studentCrowdError } = await supabase
+      .from('v_student_crowd_status')
+      .select('cafe_id, student_crowd_level, student_crowd_updated_at');
+
+    if (studentCrowdError) throw studentCrowdError;
+
+    const studentCrowdMap: Record<string, any> = {};
+    studentCrowd.forEach((s: any) => {
+      studentCrowdMap[s.cafe_id] = s;
+    });
+    cafes.forEach((cafe: any) => {
+      cafe.student_crowd_level = studentCrowdMap[cafe.id]?.student_crowd_level ?? null;
+      cafe.student_crowd_updated_at = studentCrowdMap[cafe.id]?.student_crowd_updated_at ?? null;
+    });
+
     const { data: hours, error: hoursError } = await supabase
       .from('cafe_hours')
       .select('*');
@@ -200,8 +217,8 @@ Rules:
           address: matchedCafe.address,
           hours_today: todayStatus,
           hours_full_week: weekList,
-          seating_availability_score: matchedCafe.current_crowd_level != null ? `${matchedCafe.current_crowd_level}/10` : 'not yet reported',
-          seating_availability_last_updated: formatCrowdAge(matchedCafe.crowd_updated_at),
+          seating_availability_score: matchedCafe.student_crowd_level != null ? `${matchedCafe.student_crowd_level}/10` : 'not yet reported',
+          seating_availability_last_updated: formatCrowdAge(matchedCafe.student_crowd_updated_at),
         };
         if (distanceMiles != null) {
           facts.distance_from_user_miles = Math.round(distanceMiles * 10) / 10;
@@ -322,8 +339,8 @@ Rules:
           const crowdRank: Record<string, number> = { Low: 2, Moderate: 5, Busy: 8, Full: 10 };
           return crowdRank[lvl] || 5;
         };
-        const rankA = getRank(a.cafe.current_crowd_level);
-        const rankB = getRank(b.cafe.current_crowd_level);
+        const rankA = getRank(a.cafe.student_crowd_level);
+        const rankB = getRank(b.cafe.student_crowd_level);
         if (rankA !== rankB) return rankA - rankB;
       }
       if (preferences.sort_by === 'quietness') {
@@ -366,8 +383,8 @@ Cafés facts: ${JSON.stringify(topCafes.map((c: any) => ({
   name: c.name,
   address: c.address,
   wifi: c.wifi_available ? (c.wifi_quality || 'Available') : 'None',
-  crowd: c.current_crowd_level ? `${c.current_crowd_level}/10` : 'Low',
-  crowd_last_updated: formatCrowdAge(c.crowd_updated_at),
+  crowd: c.student_crowd_level ? `${c.student_crowd_level}/10` : 'Low',
+  crowd_last_updated: formatCrowdAge(c.student_crowd_updated_at),
 })))}
 
 Rules:
@@ -418,9 +435,9 @@ Rules:
         explanation = `Here are your top ${topCafes.length} café study spot recommendations:\n\n`;
       }
       topCafes.forEach((c: any, index: number) => {
-        const crowd = c.current_crowd_level ? `${c.current_crowd_level}/10` : 'Low';
+        const crowd = c.student_crowd_level ? `${c.student_crowd_level}/10` : 'Low';
         const wifi = c.wifi_available ? `Wi-Fi (${c.wifi_quality || 'Available'})` : 'No Wi-Fi';
-        explanation += `${index + 1}. **${c.name}** — **${crowd} crowd level** (${formatCrowdAge(c.crowd_updated_at)}), **${wifi}**.\n`;
+        explanation += `${index + 1}. **${c.name}** — **${crowd} crowd level** (${formatCrowdAge(c.student_crowd_updated_at)}), **${wifi}**.\n`;
       });
     }
 
@@ -478,7 +495,7 @@ function calculateScoreLocally(cafe: any, hours: any[], userLat: number, userLon
   }
 
   // B. Crowd level, boosted/penalized against any preferred crowd levels
-  const crowdVal = cafe.current_crowd_level;
+  const crowdVal = cafe.student_crowd_level;
   const parsedCrowd = typeof crowdVal === 'number' ? crowdVal : parseInt(String(crowdVal), 10);
   let crowdScore = 50;
   if (!isNaN(parsedCrowd)) {

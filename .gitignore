@@ -43,3 +43,6 @@ yarn-error.*
 
 # supabase temp
 supabase/.temp/
+
+# test coverage
+/coverage

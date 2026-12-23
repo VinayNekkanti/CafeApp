@@ -2,14 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Heart } from 'lucide-react-native';
+import { Coffee, Heart } from 'lucide-react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useLocation } from '../../src/context/LocationContext';
-import { getCafes, getCafeHours, getFavorites, submitCafeReview, submitRating, getCafeReviews, toggleFavorite, getEmployeeAssignment, getStudentCrowdStatus } from '../../src/services/data';
-import { Cafe, CafeHours, CafeReview } from '../../src/types';
-import { THEME, COLORS, crowdLabel, crowdLevelNumber } from '../../src/constants/theme';
+import { getCafes, getCafeHours, getFavorites, submitCafeReview, submitRating, getCafeReviews, toggleFavorite, getEmployeeAssignment, getStudentCrowdStatus, getRewardProgram, getMyRewardVisitCount } from '../../src/services/data';
+import { Cafe, CafeHours, CafeReview, RewardProgram } from '../../src/types';
+import { THEME, COLORS, RADIUS, crowdLabel } from '../../src/constants/theme';
 import { useAppTheme } from '../../src/context/ThemeContext';
-import { Divider, Kicker, CrowdMeter, OutlineButton, Chip } from '../../src/components/classical';
+import { Divider, Kicker, CrowdMeter, OutlineButton } from '../../src/components/classical';
 import { calculateDistance, formatDistance, estimateWalkingTime, estimateDrivingTime } from '../../src/utils/distance';
 import { getOpenStatus, formatWeeklyHours } from '../../src/utils/hours';
 import { formatCrowdUpdatedAt } from '../../src/utils/time';
@@ -25,6 +25,79 @@ const CROWD_NOTES: Record<string, string> = {
   Busy: 'Busy. Tables are filling up quickly.',
   Full: 'Near capacity. Seating is limited.',
 };
+
+/**
+ * Partner-only stamp card. Each verified visit (a student crowd report, which
+ * the server limits to one per café per day and requires being on site) fills
+ * one stamp; the card empties at the start of each calendar month.
+ */
+function RewardsSection({ program, visits, signedIn, onSignIn }: {
+  program: RewardProgram;
+  visits: number;
+  signedIn: boolean;
+  onSignIn: () => void;
+}) {
+  const { colors: C } = useAppTheme();
+  const required = program.required_visits;
+  const filled = Math.min(visits, required);
+  const quotaMet = visits >= required;
+
+  const now = new Date();
+  const resetDate = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    .toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+
+  return (
+    <View>
+      <View style={styles.hoursHeaderRow}>
+        <Kicker>Rewards</Kicker>
+        {signedIn && (
+          <Text style={[TYPE.meta, { color: C.accent700 }]}>{filled} of {required} this month</Text>
+        )}
+      </View>
+      <Text style={[TYPE.sectionValue, { color: C.text, marginTop: 6 }]}>{program.title}</Text>
+      <Text style={[TYPE.bodyTight, { color: C.textMuted, marginTop: 4 }]}>{program.description}</Text>
+
+      <View style={styles.stampRow} accessibilityLabel={`${filled} of ${required} visits this month`}>
+        {Array.from({ length: required }, (_, i) => {
+          const isFilled = i < filled;
+          return (
+            <View
+              key={i}
+              style={[
+                styles.stamp,
+                isFilled
+                  ? { borderColor: C.accent, backgroundColor: C.accent100 }
+                  : { borderColor: C.divider, borderStyle: 'dashed' },
+              ]}
+            >
+              {isFilled ? (
+                <Coffee size={18} strokeWidth={1.7} color={C.accent700} />
+              ) : (
+                <Text style={[TYPE.meta, { color: C.textLight }]}>{i + 1}</Text>
+              )}
+            </View>
+          );
+        })}
+      </View>
+
+      {!signedIn ? (
+        <Pressable onPress={onSignIn} hitSlop={8}>
+          <Text style={[TYPE.bodyTight, { color: C.accent700, textDecorationLine: 'underline' }]}>
+            Sign in to start collecting stamps
+          </Text>
+        </Pressable>
+      ) : quotaMet ? (
+        <Text style={[TYPE.body, { color: C.text }]}>
+          You've filled this month's quota — your reward is earned. Your card restarts on {resetDate}.
+        </Text>
+      ) : (
+        <Text style={[TYPE.metaSmall, { color: C.textMuted }]}>
+          Each crowd report you submit here counts as one visit (one per day). Card restarts on {resetDate}.
+        </Text>
+      )}
+    </View>
+  );
+}
 
 export default function CafeProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -45,7 +118,8 @@ export default function CafeProfileScreen() {
   const [isEmployee, setIsEmployee] = useState(false);
   const [studentCrowd, setStudentCrowd] = useState<{ crowd_level: number; updated_at: string } | null>(null);
   const [crowdReportVisible, setCrowdReportVisible] = useState(false);
-  const [crowdTab, setCrowdTab] = useState<'employee' | 'student'>('employee');
+  const [rewardProgram, setRewardProgram] = useState<RewardProgram | null>(null);
+  const [rewardVisits, setRewardVisits] = useState(0);
 
   const [reviews, setReviews] = useState<CafeReview[]>([]);
   const [totalReviewCount, setTotalReviewCount] = useState<number>(0);
@@ -80,6 +154,10 @@ export default function CafeProfileScreen() {
         setHours(cafeHours);
         await fetchReviewsData(id);
         setStudentCrowd(await getStudentCrowdStatus(id));
+
+        const program = selectedCafe.is_partner ? await getRewardProgram(id) : null;
+        setRewardProgram(program);
+        setRewardVisits(program && user ? await getMyRewardVisitCount(id) : 0);
       }
 
       if (user) {
@@ -172,7 +250,7 @@ export default function CafeProfileScreen() {
   const handleCrowdReportSubmitted = async () => {
     if (!cafe) return;
     setStudentCrowd(await getStudentCrowdStatus(cafe.id));
-    setCrowdTab('student');
+    if (rewardProgram) setRewardVisits(await getMyRewardVisitCount(cafe.id));
     const msg = 'Thanks — your crowd level report was submitted.';
     if (Platform.OS === 'web') window.alert(msg);
     else Alert.alert('Report Submitted', msg);
@@ -198,10 +276,6 @@ export default function CafeProfileScreen() {
   const openStatus = getOpenStatus(hours);
   const weeklyHours = formatWeeklyHours(hours);
   const today = new Date().getDay();
-
-  const crowdLevel = crowdLevelNumber(cafe.current_crowd_level);
-  const crowdWord = crowdLabel(crowdLevel);
-  const crowdAgo = formatCrowdUpdatedAt(cafe.crowd_updated_at);
 
   return (
     <View style={styles.mainContainer}>
@@ -238,31 +312,24 @@ export default function CafeProfileScreen() {
             </Text>
           </View>
 
+          {rewardProgram && (
+            <>
+              <Divider style={styles.sectionDivider} />
+              <RewardsSection
+                program={rewardProgram}
+                visits={rewardVisits}
+                signedIn={!!user}
+                onSignIn={() => router.push('/auth')}
+              />
+            </>
+          )}
+
           <Divider style={styles.sectionDivider} />
 
-          {/* Crowd level */}
+          {/* Crowd level — student reports only */}
           <Kicker>Crowd level</Kicker>
-          <View style={styles.crowdTabRow}>
-            <Chip label="Employee reported" active={crowdTab === 'employee'} onPress={() => setCrowdTab('employee')} style={{ flex: 1 }} />
-            <Chip label="Student reported" active={crowdTab === 'student'} onPress={() => setCrowdTab('student')} style={{ flex: 1 }} />
-          </View>
-
-          {crowdTab === 'employee' ? (
-            <View style={{ marginTop: SPACING.md }}>
-              <View style={styles.crowdFigureRow}>
-                <Text style={[TYPE.numeral, { color: C.text }]}>{crowdLevel}</Text>
-                <Text style={[TYPE.bodyTight, { color: C.textMuted }]}>of 10 · {crowdWord}</Text>
-              </View>
-              <CrowdMeter level={crowdLevel} size={9} />
-              <Text style={[TYPE.body, { color: C.text, marginTop: SPACING.md }]}>
-                {CROWD_NOTES[crowdWord] || CROWD_NOTES.Light}
-              </Text>
-              {crowdAgo && (
-                <Text style={[TYPE.metaSmall, { color: C.textMuted, marginTop: 8 }]}>{crowdAgo} by café staff</Text>
-              )}
-            </View>
-          ) : studentCrowd ? (
-            <View style={{ marginTop: SPACING.md }}>
+          {studentCrowd ? (
+            <View>
               <View style={styles.crowdFigureRow}>
                 <Text style={[TYPE.numeral, { color: C.text }]}>{studentCrowd.crowd_level}</Text>
                 <Text style={[TYPE.bodyTight, { color: C.textMuted }]}>
@@ -435,10 +502,19 @@ const styles = StyleSheet.create({
     marginTop: 27.6,
     marginBottom: SPACING.lg,
   },
-  crowdTabRow: {
+  stampRow: {
     flexDirection: 'row',
-    gap: 6,
-    marginTop: SPACING.sm,
+    gap: SPACING.sm,
+    marginTop: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  stamp: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   crowdFigureRow: {
     flexDirection: 'row',
