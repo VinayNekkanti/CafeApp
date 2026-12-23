@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Search, Heart } from 'lucide-react-native';
+import { Search, Heart, Gift } from 'lucide-react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useLocation } from '../../src/context/LocationContext';
 import { getCafes, getCafeHoursBatch, getFavorites, toggleFavorite } from '../../src/services/data';
@@ -51,7 +51,8 @@ function ExploreRow({
   const distanceMiles = calculateDistance(userLat, userLon, cafe.latitude, cafe.longitude);
   const walkMins = estimateWalkingTime(distanceMiles);
   const openStatus = getOpenStatus(hours);
-  const crowdLevel = crowdLevelNumber(cafe.current_crowd_level);
+  const hasCrowdReports = cafe.student_crowd_level != null;
+  const crowdLevel = crowdLevelNumber(cafe.student_crowd_level);
   const rating = cafe.avg_aesthetics && cafe.avg_aesthetics > 0 ? cafe.avg_aesthetics.toFixed(1) : '—';
 
   const quietWord = (() => {
@@ -87,14 +88,20 @@ function ExploreRow({
             </Pressable>
           </View>
 
+          {cafe.is_partner && (
+            <View style={[styles.partnerPill, { backgroundColor: C.accent100 }]} accessibilityLabel="Rewards partner">
+              <Gift size={13} strokeWidth={2} color={C.accent700} />
+              <Text style={[styles.partnerPillText, { color: C.accent700 }]}>Partner</Text>
+            </View>
+          )}
           <Text style={[TYPE.meta, styles.metaLine, { color: C.textMuted }]}>
             {formatDistance(distanceMiles)} · {walkMins} min walk · {cafe.address.split(',')[0]}
           </Text>
 
           <View style={styles.crowdRow}>
-            <CrowdMeter level={crowdLevel} size={6} />
+            <CrowdMeter level={hasCrowdReports ? crowdLevel : 0} size={6} />
             <Text style={[TYPE.kicker, { color: C.textSecondary }]}>
-              {crowdLevel}/10 · {crowdLabel(crowdLevel).toUpperCase()}
+              {hasCrowdReports ? `${crowdLevel}/10 · ${crowdLabel(crowdLevel).toUpperCase()}` : 'NO REPORTS YET'}
             </Text>
           </View>
 
@@ -129,7 +136,6 @@ export default function ExploreScreen() {
   const [query, setQuery] = useState('');
   const [wifi, setWifi] = useState(true); // Wi-Fi defaults on, per design handoff
   const [openNow, setOpenNow] = useState(false);
-  const [quietOnly, setQuietOnly] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
@@ -225,15 +231,18 @@ export default function ExploreScreen() {
         }
         if (wifi && !cafe.wifi_available) return false;
         if (openNow && !getOpenStatus(hours[cafe.id] || []).isOpen) return false;
-        if (quietOnly && (cafe.avg_quietness === undefined || cafe.avg_quietness < 2.3)) return false;
         return true;
       })
       .sort((a, b) => {
+        // Rewards partners lead the list; distance orders within each group.
+        // With location off, `location` is the UCI fallback, so this is distance from campus.
+        const partnerDiff = Number(!!b.is_partner) - Number(!!a.is_partner);
+        if (partnerDiff !== 0) return partnerDiff;
         const distA = calculateDistance(location.latitude, location.longitude, a.latitude, a.longitude);
         const distB = calculateDistance(location.latitude, location.longitude, b.latitude, b.longitude);
         return distA - distB;
       });
-  }, [cafes, cleanQuery, isSearching, wifi, openNow, quietOnly, hours, location.latitude, location.longitude]);
+  }, [cafes, cleanQuery, isSearching, wifi, openNow, hours, location.latitude, location.longitude]);
 
   if (loading || locationLoading) {
     return <LoadingScreen message="Finding the best FindMyCafe locations near you..." />;
@@ -278,7 +287,6 @@ export default function ExploreScreen() {
         <View style={styles.chipRow}>
           <Chip label="Wi-Fi" active={wifi} onPress={() => setWifi(!wifi)} />
           <Chip label="Open now" active={openNow} onPress={() => setOpenNow(!openNow)} />
-          <Chip label="Quiet" active={quietOnly} onPress={() => setQuietOnly(!quietOnly)} />
         </View>
         <Divider />
       </View>
@@ -308,7 +316,7 @@ export default function ExploreScreen() {
           ListHeaderComponent={
             <View style={styles.metaRow}>
               <Kicker>{filteredCafes.length} {filteredCafes.length === 1 ? 'spot' : 'spots'} near you</Kicker>
-              <Kicker tone="accent">Nearest first</Kicker>
+              <Kicker tone="accent">Nearest</Kicker>
             </View>
           }
           renderItem={({ item }) => (
@@ -470,6 +478,22 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.divider,
     paddingVertical: SPACING.lg,
+  },
+  partnerPill: {
+    // Sits on its own line under the café name.
+    alignSelf: 'flex-start',
+    marginTop: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  partnerPillText: {
+    fontSize: 12,
+    lineHeight: 15,
+    fontWeight: '600',
   },
   rowInner: {
     flexDirection: 'row',

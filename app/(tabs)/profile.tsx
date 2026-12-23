@@ -1,10 +1,12 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { Heart, Briefcase, ChevronRight } from 'lucide-react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { Heart, Briefcase, ChevronRight, Camera } from 'lucide-react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useLocation } from '../../src/context/LocationContext';
-import { getCafes, getCafeHoursBatch, getFavorites, toggleFavorite } from '../../src/services/data';
+import { getCafes, getCafeHoursBatch, getFavorites, toggleFavorite, uploadAvatar } from '../../src/services/data';
+import { supabase } from '../../src/services/supabase';
 import { Cafe, CafeHours } from '../../src/types';
 import { THEME, COLORS, crowdLevelNumber } from '../../src/constants/theme';
 import { useAppTheme } from '../../src/context/ThemeContext';
@@ -24,7 +26,8 @@ function FavoriteRow({ cafe, userLat, userLon, onRemove, onPress }: {
 }) {
   const { colors: C } = useAppTheme();
   const distanceMiles = calculateDistance(userLat, userLon, cafe.latitude, cafe.longitude);
-  const crowdLevel = crowdLevelNumber(cafe.current_crowd_level);
+  const hasCrowdReports = cafe.student_crowd_level != null;
+  const crowdLevel = crowdLevelNumber(cafe.student_crowd_level);
 
   return (
     <Pressable onPress={onPress} style={styles.favRow}>
@@ -32,7 +35,7 @@ function FavoriteRow({ cafe, userLat, userLon, onRemove, onPress }: {
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[TYPE.cardTitle, { fontSize: 21, color: C.text }]} numberOfLines={1}>{cafe.name}</Text>
         <Text style={[TYPE.meta, { color: C.textMuted, marginTop: 2 }]} numberOfLines={1}>
-          {formatDistance(distanceMiles)} · {cafe.address.split(',')[0]} · {crowdLevel}/10 crowd
+          {formatDistance(distanceMiles)} · {cafe.address.split(',')[0]} · {hasCrowdReports ? `${crowdLevel}/10 crowd` : 'no reports yet'}
         </Text>
       </View>
       <Pressable onPress={onRemove} hitSlop={8} style={styles.favHeartBtn}>
@@ -45,13 +48,74 @@ function FavoriteRow({ cafe, userLat, userLon, onRemove, onPress }: {
 export default function ProfileScreen() {
   const router = useRouter();
   const { colors: C } = useAppTheme();
-  const { user, profile, loading: authLoading, signOut } = useAuth();
+  const { user, profile, loading: authLoading, signOut, refreshProfile } = useAuth();
   const { location } = useLocation();
 
   const [favoriteCafes, setFavoriteCafes] = useState<Cafe[]>([]);
   const [hours, setHours] = useState<Record<string, CafeHours[]>>({});
   const [loadingFavorites, setLoadingFavorites] = useState(false);
   const [employeeAssignment, setEmployeeAssignment] = useState<any>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const handleAvatarPicked = async (uri: string, mimeType?: string) => {
+    if (!user) return;
+    setUploadingAvatar(true);
+    try {
+      const avatarUrl = await uploadAvatar(user.id, uri, mimeType);
+      const { error } = await supabase
+        .from('profiles')
+        .upsert({ id: user.id, avatar_url: avatarUrl, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+      if (error) throw error;
+      await refreshProfile();
+    } catch (err: any) {
+      Alert.alert('Upload Failed', err?.message || 'Could not update your profile picture.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const pickFromLibrary = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission Needed', 'Allow photo library access in Settings to choose a profile picture.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets?.[0]) {
+      await handleAvatarPicked(result.assets[0].uri, result.assets[0].mimeType);
+    }
+  };
+
+  const takePhoto = async () => {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission Needed', 'Allow camera access in Settings to take a profile picture.');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets?.[0]) {
+      await handleAvatarPicked(result.assets[0].uri, result.assets[0].mimeType);
+    }
+  };
+
+  const handleChangeAvatar = () => {
+    if (uploadingAvatar) return;
+    Alert.alert('Profile Picture', 'Choose a new profile picture', [
+      { text: 'Take Photo', onPress: takePhoto },
+      { text: 'Choose from Library', onPress: pickFromLibrary },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
 
   const fetchFavorites = async () => {
     if (!user) return;
@@ -156,9 +220,22 @@ export default function ProfileScreen() {
             <Divider style={{ marginTop: SPACING.md, marginHorizontal: SPACING.screen }} />
 
             <View style={[styles.identityRow, { paddingHorizontal: SPACING.screen }]}>
-              <View style={[styles.avatarCircle, { borderColor: C.accent }]}>
-                <Text style={[styles.avatarLetter, { color: C.accent700 }]}>{initial}</Text>
-              </View>
+              <Pressable onPress={handleChangeAvatar} style={[styles.avatarCircle, { borderColor: C.accent }]}>
+                {profile?.avatar_url ? (
+                  <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
+                ) : (
+                  <Text style={[styles.avatarLetter, { color: C.accent700 }]}>{initial}</Text>
+                )}
+                {uploadingAvatar ? (
+                  <View style={styles.avatarOverlay}>
+                    <ActivityIndicator color="#fff" size="small" />
+                  </View>
+                ) : !profile?.avatar_url ? (
+                  <View style={[styles.avatarEditBadge, { backgroundColor: C.accent }]}>
+                    <Camera size={12} color="#fff" strokeWidth={2} />
+                  </View>
+                ) : null}
+              </Pressable>
               <View>
                 <Text style={[TYPE.cardTitle, { fontSize: 24, color: C.text }]}>{displayName}</Text>
                 <Text style={[TYPE.meta, { color: C.textMuted, marginTop: 3 }]}>{user.email}</Text>
@@ -253,11 +330,39 @@ const styles = StyleSheet.create({
     // borderColor is accent-variant — applied inline at the usage site.
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
   },
   avatarLetter: {
     fontFamily: THEME.fonts.display,
     fontSize: 26,
     // color is accent-variant — applied inline at the usage site.
+  },
+  avatarOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarEditBadge: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: COLORS.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    // backgroundColor is accent-variant — applied inline at the usage site.
   },
   employeeRow: {
     flexDirection: 'row',

@@ -21,13 +21,31 @@ export interface Cafe {
   image_url: string | null;
   created_at: string;
   updated_at: string;
-  
+  /** Rewards-program partner: shows a badge and is listed first in Explore. */
+  is_partner?: boolean;
+
   // From the public.v_cafes_with_ratings database view
   avg_quietness?: number;
   avg_aesthetics?: number;
   total_ratings?: number;
   current_crowd_level?: CrowdLevel | null;
   crowd_updated_at?: string | null;
+
+  // Merged in by getCafes() from public.v_student_crowd_status (latest student
+  // report). This, not the employee-reported level above, is what users see.
+  student_crowd_level?: number | null;
+  student_crowd_updated_at?: string | null;
+}
+
+/** A partner café's rewards program — see public.cafe_reward_programs. */
+export interface RewardProgram {
+  id: string;
+  cafe_id: string;
+  title: string;
+  description: string;
+  /** Verified visits (student crowd reports) needed per period. */
+  required_visits: number;
+  reset_period: 'month';
 }
 
 export interface CafeImage {
@@ -71,6 +89,7 @@ export interface Profile {
   first_name?: string | null;
   last_name?: string | null;
   phone_number?: string | null;
+  avatar_url?: string | null;
   created_at?: string;
   updated_at?: string | null;
 }

@@ -71,7 +71,8 @@ function PickRow({ cafe, userLat, userLon, onPress }: { cafe: Cafe; userLat: num
   const { colors: C } = useAppTheme();
   const distanceMiles = calculateDistance(userLat, userLon, cafe.latitude, cafe.longitude);
   const walkMins = estimateWalkingTime(distanceMiles);
-  const crowdLevel = crowdLevelNumber(cafe.current_crowd_level);
+  const hasCrowdReports = cafe.student_crowd_level != null;
+  const crowdLevel = crowdLevelNumber(cafe.student_crowd_level);
   const wifi = cafe.wifi_available ? `Wi-Fi ${cafe.wifi_quality || 'Available'}` : 'No Wi-Fi';
 
   return (
@@ -80,7 +81,7 @@ function PickRow({ cafe, userLat, userLon, onPress }: { cafe: Cafe; userLat: num
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[TYPE.listTitle, { color: C.text }]} numberOfLines={1}>{cafe.name}</Text>
         <Text style={[TYPE.metaSmall, { color: C.textMuted, marginTop: 2 }]} numberOfLines={1}>
-          {formatDistance(distanceMiles)} · {walkMins} min · {crowdLevel}/10 crowd · {wifi}
+          {formatDistance(distanceMiles)} · {walkMins} min · {hasCrowdReports ? `${crowdLevel}/10 crowd` : 'no reports yet'} · {wifi}
         </Text>
       </View>
       <ChevronRight size={14} color={C.accent700} strokeWidth={1.8} />
@@ -286,13 +287,13 @@ export default function AIAssistantScreen() {
       explanation = "I scanned all FindMyCafe locations near UCI but couldn't find any matching your exact criteria. Try broadening your request!";
     } else if (finalRecommendations.length === 1) {
       const c = finalRecommendations[0];
-      const crowd = c.current_crowd_level || 'Low';
+      const crowd = c.student_crowd_level || 'Low';
       const wifi = c.wifi_available ? `Wi-Fi (${c.wifi_quality || 'Available'})` : 'No Wi-Fi';
       explanation = `Here is the top match for your request:\n\n${c.name} — ${crowd} crowd level, ${wifi}, located at ${c.address}.\n\nTap on the pick below to view full details or navigate there.`;
     } else {
       explanation = `Here are the top ${finalRecommendations.length} recommendations based on your request:\n\n`;
       finalRecommendations.forEach((c) => {
-        const crowd = c.current_crowd_level || 'Low';
+        const crowd = c.student_crowd_level || 'Low';
         const wifi = c.wifi_available ? `Wi-Fi (${c.wifi_quality || 'Available'})` : 'No Wi-Fi';
         explanation += `${c.name} — ${crowd} crowd level, ${wifi}.\n`;
       });
